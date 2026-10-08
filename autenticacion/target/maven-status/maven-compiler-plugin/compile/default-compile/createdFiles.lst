@@ -1,0 +1,5 @@
+com\rutalimpia\autenticacion\AutenticacionApplication.class
+com\rutalimpia\autenticacion\UsuarioRepository.class
+com\rutalimpia\autenticacion\AuthController.class
+com\rutalimpia\autenticacion\JwtService.class
+com\rutalimpia\autenticacion\Usuario.class

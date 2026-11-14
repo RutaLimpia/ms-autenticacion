@@ -1,41 +1,33 @@
-
-name: Pipeline CI/CD - Ruta Limpia Java 21
+name: Pipeline CI/CD Completo - Microservicio Java 21
 
 on:
   push:
-    branches:
-      - main
+    branches: [ master ]
 
 jobs:
-  deploy:
+  ci-build-and-test:
+    name: 1. Integracion Continua (Build, Test & Artifact)
     runs-on: ubuntu-latest
 
     steps:
-      # 1. Descargar el código del repositorio
-      - name: Descargar código del repositorio
-        uses: actions/checkout@v5
+      - name: Descargar codigo del repositorio
+        uses: actions/checkout@v4
 
-      # 2. Configurar Java 21
       - name: Configurar Java 21 (Amazon Corretto)
         uses: actions/setup-java@v5
         with:
-          distribution: corretto
+          distribution: 'corretto'
           java-version: '21'
-          cache: maven
+          cache: 'maven'
 
-      # 3. Compilar y empaquetar el proyecto
-      - name: Compilar proyecto con Maven
-        run: mvn clean package -DskipTests
+      - name: Ejecutar pruebas unitarias (JUnit)
+        run: mvn test
 
-      # 4. Configurar las credenciales de AWS
-      - name: Configurar credenciales de AWS
-        uses: aws-actions/configure-aws-credentials@v4
+      - name: Empaquetar aplicacion (.jar)
+        run: mvn package -DskipTests
+
+      - name: Guardar artefacto compilado en GitHub
+        uses: actions/upload-artifact@v4
         with:
-          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
-          aws-region: us-east-1
-
-      # 5. Desplegar el proyecto en AWS
-      - name: Desplegar aplicación en AWS
-        run: npx serverless@3.38.0 deploy --stage dev
+          name: microservicio-jar
+          path: target/*.jar

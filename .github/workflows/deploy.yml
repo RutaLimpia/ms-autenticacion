@@ -3,11 +3,15 @@ name: Pipeline CI/CD Completo - Microservicio Java 21
 on:
   push:
     branches: [ main ]
-##
+  workflow_dispatch:
+
 jobs:
   ci-build-and-test:
     name: 1. Integracion Continua (Build, Test & Artifact)
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ./autenticacion
 
     steps:
       - name: Descargar codigo del repositorio
@@ -19,6 +23,7 @@ jobs:
           distribution: 'corretto'
           java-version: '21'
           cache: 'maven'
+          cache-dependency-path: autenticacion/pom.xml
 
       - name: Ejecutar pruebas unitarias (JUnit)
         run: mvn test
@@ -30,5 +35,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: microservicio-jar
-          path: target/*.jar
-
+          path: autenticacion/target/*.jar

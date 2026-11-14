@@ -1,4 +1,4 @@
-service: ms-stock-serverless
+service: ms-autenticacion 
 
 provider:
   name: aws
@@ -20,10 +20,10 @@ provider:
     LOGGING_FILE_NAME: "/tmp/backend.log"
 
 package:
-  artifact: target/backend-0.0.1-SNAPSHOT.jar
+  artifact: target/ms-autenticacion.jar
 
 functions:
   api:
-    handler: com.duoc.backend.StreamLambdaHandler::handleRequest
+    handler: com.rutalimpia.autenticacion.StreamLambdaHandler::handleRequest
     events:
       - httpApi: '*'

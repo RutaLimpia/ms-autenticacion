@@ -3,7 +3,7 @@ name: Pipeline CI/CD Completo - Microservicio Java 21
 on:
   push:
     branches: [ master ]
-
+##
 jobs:
   ci-build-and-test:
     name: 1. Integracion Continua (Build, Test & Artifact)
@@ -31,3 +31,4 @@ jobs:
         with:
           name: microservicio-jar
           path: target/*.jar
+

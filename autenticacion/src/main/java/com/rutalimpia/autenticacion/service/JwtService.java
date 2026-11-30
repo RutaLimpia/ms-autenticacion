@@ -15,7 +15,7 @@ import java.util.Date;
 @Service
 public class JwtService {
     // Variable de entorno JWT_SECRET. HS256 requiere al menos 32 bytes.
-    @Value("${JWT_SECRET}")
+    @Value("${JWT_SECRET:}")
     private String secret;
     private static final long EXPIRATION_MS = 1000 * 60 * 60 * 8; // 8 horas
 

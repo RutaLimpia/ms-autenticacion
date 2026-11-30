@@ -1,8 +1,7 @@
 name: Pipeline CI/CD Completo - Microservicio Java 21
 
+# Trigger manual temporal: se reactiva el push cuando se rehaga el pipeline en la etapa de CI/CD
 on:
-  push:
-    branches: [ main ]
   workflow_dispatch:
 
 jobs:

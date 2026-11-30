@@ -1,0 +1,12 @@
+autenticacion/target/
+.git/
+.github/
+.serverless/
+node_modules/
+serverless.yml
+.env
+**/.idea/
+**/.vscode/
+**/*.iml
+README.md
+Dockerfile

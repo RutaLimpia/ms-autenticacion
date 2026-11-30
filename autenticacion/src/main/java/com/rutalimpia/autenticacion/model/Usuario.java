@@ -1,6 +1,7 @@
 package com.rutalimpia.autenticacion.model;
 
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
 
 @Entity
@@ -12,6 +13,7 @@ public class Usuario {
     private String nombre;
     @Column(unique = true)
     private String email;
+    @JsonIgnore // nunca se serializa en las respuestas
     private String password;
     private String rol; // VECINO, CONDUCTOR
 

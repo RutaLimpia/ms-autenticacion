@@ -1,8 +1,7 @@
 package com.rutalimpia.autenticacion.controller;
 
-import com.rutalimpia.autenticacion.model.Usuario;
-import com.rutalimpia.autenticacion.repository.UsuarioRepository;
-import com.rutalimpia.autenticacion.service.JwtService;
+import com.rutalimpia.autenticacion.dto.RegistroRequest;
+import com.rutalimpia.autenticacion.service.AuthService;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -11,39 +10,31 @@ import org.springframework.web.bind.annotation.*;
 import java.util.Map;
 
 @RestController
-@RequestMapping("/auth")
+@RequestMapping("/v1/auth")
 public class AuthController {
 
-    private final UsuarioRepository repository;
-    private final JwtService jwtService;
+    private final AuthService service;
 
-    public AuthController(UsuarioRepository repository, JwtService jwtService) {
-        this.repository = repository;
-        this.jwtService = jwtService;
+    public AuthController(AuthService service) {
+        this.service = service;
     }
 
     @PostMapping("/registro")
-    public ResponseEntity<?> registro(@RequestBody Usuario usuario) {
-        if (repository.findByEmail(usuario.getEmail()).isPresent()) {
-            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("error", "Email ya registrado"));
-        }
-        Usuario guardado = repository.save(usuario);
-        guardado.setPassword(null);
-        return ResponseEntity.status(HttpStatus.CREATED).body(guardado);
+    public ResponseEntity<?> registro(@RequestBody RegistroRequest request) {
+        return service.registrar(request)
+                .<ResponseEntity<?>>map(u -> ResponseEntity.status(HttpStatus.CREATED).body(u))
+                .orElse(ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("error", "Email ya registrado")));
     }
 
     @PostMapping("/login")
     public ResponseEntity<?> login(@RequestBody Map<String, String> credenciales) {
-        Usuario usuario = repository.findByEmail(credenciales.get("email")).orElse(null);
-        if (usuario == null || !usuario.getPassword().equals(credenciales.get("password"))) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("error", "Credenciales inválidas"));
-        }
-        String token = jwtService.generarToken(usuario);
-        return ResponseEntity.ok(Map.of(
-                "token", token,
-                "rol", usuario.getRol(),
-                "nombre", usuario.getNombre(),
-                "id", usuario.getId()
-        ));
+        return service.login(credenciales.get("email"), credenciales.get("password"))
+                .<ResponseEntity<?>>map(ResponseEntity::ok)
+                .orElse(ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("error", "Credenciales inválidas")));
+    }
+
+    @ExceptionHandler(IllegalArgumentException.class)
+    public ResponseEntity<Map<String, String>> datoInvalido(IllegalArgumentException e) {
+        return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
     }
 }

@@ -61,4 +61,9 @@ jobs:
           aws-region: us-east-1
 
       - name: Desplegar a AWS Cloud (Serverless)
+        env:
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          RDS_URL: ${{ secrets.RDS_URL }}
+          RDS_USER: ${{ secrets.RDS_USER }}
+          RDS_PASSWORD: ${{ secrets.RDS_PASSWORD }}
         run: npx serverless@3.38.0 deploy --stage dev

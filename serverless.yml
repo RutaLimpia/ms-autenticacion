@@ -11,19 +11,26 @@ provider:
   environment:
     SPRING_MAIN_LAZY_INITIALIZATION: "true"
     JAVA_TOOL_OPTIONS: "-XX:+TieredCompilation -XX:TieredStopAtLevel=1 --add-opens=java.base/java.lang=ALL-UNNAMED"
-    SPRING_DATASOURCE_URL: "jdbc:h2:mem:testdb;DB_CLOSE_DELAY=-1;MODE=MySQL;NON_KEYWORDS=USER"
-    SPRING_DATASOURCE_DRIVER_CLASS_NAME: "org.h2.Driver"
-    SPRING_DATASOURCE_USERNAME: "sa"
-    SPRING_DATASOURCE_PASSWORD: ""
-    SPRING_JPA_PROPERTIES_HIBERNATE_DIALECT: "org.hibernate.dialect.H2Dialect"
+    # BD persistente en RDS MySQL. Valores tomados del entorno de deploy.
+    SPRING_DATASOURCE_URL: ${env:RDS_URL}
+    SPRING_DATASOURCE_DRIVER_CLASS_NAME: "com.mysql.cj.jdbc.Driver"
+    SPRING_DATASOURCE_USERNAME: ${env:RDS_USER}
+    SPRING_DATASOURCE_PASSWORD: ${env:RDS_PASSWORD}
+    SPRING_JPA_PROPERTIES_HIBERNATE_DIALECT: "org.hibernate.dialect.MySQLDialect"
     SPRING_JPA_HIBERNATE_DDL_AUTO: "update"
+    JWT_SECRET: ${env:JWT_SECRET}
     LOGGING_FILE_NAME: "/tmp/backend.log"
 
 package:
-  artifact: target/ms-autenticacion.jar
+  artifact: target/autenticacion-0.0.1-SNAPSHOT.jar
 
 functions:
   api:
     handler: com.rutalimpia.autenticacion.StreamLambdaHandler::handleRequest
     events:
       - httpApi: '*'
+
+  # Authorizer de API Gateway: valida el JWT y pasa usuarioId/rol a los microservicios.
+  # Pendiente: asociarlo a las rutas del HTTP API (authorizer de tipo request, respuesta simple).
+  authorizer:
+    handler: com.rutalimpia.autenticacion.AuthorizerHandler::handleRequest

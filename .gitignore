@@ -1,1 +1,7 @@
 autenticacion/target/
+.serverless/
+.idea/
+*.iml
+.vscode/
+.env
+node_modules/

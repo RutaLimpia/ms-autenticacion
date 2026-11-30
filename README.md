@@ -1,49 +1,42 @@
-# RutaLimpia - Microservicios
+# RutaLimpia - Servicio de Autenticación
 
-4 microservicios Spring Boot (Java 21, Maven, JPA + MySQL):
+Gestiona usuarios y emite JWT. Módulo Maven: `autenticacion/`. Base de datos: `db_autenticacion` (MySQL).
 
-| Servicio        | Puerto | Base de datos     |
-|-----------------|--------|-------------------|
-| autenticacion   | 8081   | db_autenticacion  |
-| solicitudes     | 8082   | db_solicitudes    |
-| flota           | 8083   | db_flota          |
-| rutas           | 8084   | db_rutas          |
+## Endpoints
 
-## Requisitos
-- MySQL corriendo en localhost:3306 (usuario root / password root, ajustar en application.properties)
-- JDK 21+
+| Método | Ruta | Acceso | Descripción |
+|---|---|---|---|
+| POST | `/v1/auth/registro` | Público | Crea un usuario con rol `VECINO`. El cliente no puede elegir el rol. Contraseña guardada con BCrypt. |
+| POST | `/v1/auth/login` | Público | Devuelve `{token, rol, nombre, id}`. |
+| — | Lambda authorizer | API Gateway | Valida el JWT (`Authorization: Bearer ...`) y pasa `uid` y `rol` al resto de servicios. |
 
-## Ejecutar cada servicio
+Los conductores no se crean por API: se insertan en la BD con `rol = 'CONDUCTOR'` hasta que exista un endpoint de administración protegido.
+
+## Variables de entorno
+
+| Variable | Uso |
+|---|---|
+| `JWT_SECRET` | Clave HMAC para firmar y validar tokens. Mínimo 32 bytes. **Obligatoria**: sin ella la aplicación no arranca. |
+| `RDS_URL`, `RDS_USER`, `RDS_PASSWORD` | Solo en AWS (Lambda). Conexión a RDS MySQL. |
+
+## Ejecutar en local
+
+Requiere JDK 21, Maven y MySQL (ver `application.properties` para host y puerto).
+
 ```
+set JWT_SECRET=cambia-esto-por-una-clave-de-al-menos-32-bytes
 cd autenticacion
 mvn spring-boot:run
 ```
-(igual en solicitudes, flota y rutas)
 
-## Endpoints principales
+## Pruebas y empaquetado
 
-### autenticacion (8081)
-- POST /auth/registro  {nombre, email, password, rol: "VECINO" | "CONDUCTOR"}
-- POST /auth/login     {email, password} -> {token, rol, nombre, id}
+```
+cd autenticacion
+mvn test
+mvn package -DskipTests   # genera target/autenticacion-0.0.1-SNAPSHOT.jar
+```
 
-### solicitudes (8082)
-- POST /solicitudes   {vecinoId, direccion, tipoResiduo, horarioPreferido} -> 202 + folio
-- GET  /solicitudes?vecinoId=1
-- GET  /solicitudes/{id}
+## Despliegue
 
-### flota (8083)
-- POST /flota/camiones  {patente, capacidad, conductorId, disponible}
-- GET  /flota/camiones
-- GET  /flota/camiones/disponibles
-- PUT  /flota/camiones/{id}/disponibilidad  {disponible: true|false}
-
-### rutas (8084)
-- POST /rutas/hojas  {conductorId, camionId, fecha}
-- GET  /rutas/conductor/{conductorId}/hojas
-- POST /rutas/paradas  {hojaRutaId, solicitudId, direccion, tipoResiduo}
-- GET  /rutas/hojas/{hojaRutaId}/paradas
-- PUT  /rutas/paradas/{id}/resultado  {estado: "REALIZADA" | "NO_REALIZADA"}
-
-## Notas
-- solicitudes publica un mensaje en SQS al crear la solicitud. Si `sqs.queue.url` está vacío en application.properties, solo lo registra en consola (modo local).
-- El nombre de la carpeta original "Proyecto predeterminado" impidió crear directorios de build (OneDrive/permisos), por eso el proyecto se copió a C:\Users\Diazl\rutalimpia.
+`serverless.yml` define dos funciones: `api` (Spring Boot vía `StreamLambdaHandler`) y `authorizer` (`AuthorizerHandler`). El workflow `.github/workflows/deploy.yml` construye el jar y ejecuta `serverless deploy` con los secretos del repositorio.

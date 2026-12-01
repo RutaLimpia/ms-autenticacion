@@ -17,7 +17,7 @@ Los conductores no se crean por API: se insertan en la BD con `rol = 'CONDUCTOR'
 | Variable | Uso |
 |---|---|
 | `JWT_SECRET` | Clave HMAC para firmar y validar tokens. Mínimo 32 bytes. **Obligatoria**: sin ella la aplicación no arranca. |
-| `RDS_URL`, `RDS_USER`, `RDS_PASSWORD` | Solo en AWS (Lambda). Conexión a RDS MySQL. |
+| `SPRING_DATASOURCE_*` | Solo en AWS (Lambda). Conexión a RDS; las define `serverless.yml`. |
 
 ## Ejecutar en local
 
@@ -34,18 +34,49 @@ mvn spring-boot:run
 ```
 cd autenticacion
 mvn test
-mvn package -DskipTests   # genera target/autenticacion-0.0.1-SNAPSHOT.jar
+mvn package -DskipTests
 ```
 
-## Despliegue
+`mvn package` genera dos paquetes a partir del mismo código:
 
-`serverless.yml` define dos funciones: `api` (Spring Boot vía `StreamLambdaHandler`) y `authorizer` (`AuthorizerHandler`). El workflow `.github/workflows/deploy.yml` construye el jar y ejecuta `serverless deploy` con los secretos del repositorio.
+| Archivo en `autenticacion/target/` | Para | Contenido |
+|---|---|---|
+| `autenticacion-0.0.1-SNAPSHOT.jar` | Docker y Swarm | Jar de Spring Boot (clases en `BOOT-INF/classes`, con Tomcat embebido) |
+| `autenticacion-0.0.1-SNAPSHOT-lambda.zip` | AWS Lambda | Clases en la raíz y dependencias en `lib/`, sin Tomcat embebido |
+
+Lambda no encuentra las clases dentro del jar de Spring Boot, por eso existe el zip. Lo arma `maven-assembly-plugin` con `src/assembly/lambda.xml`; el `Dockerfile` sigue usando solo el jar.
+
+## Despliegue en AWS Lambda
+
+| Función | Handler | Red | Memoria | Variables |
+|---|---|---|---|---|
+| `ms-autenticacion-dev-api` (registro y login) | `StreamLambdaHandler` | VPC (`sg-lambda`, dos subredes) | 3008 MB | datasource, `JWT_SECRET` y opciones de Spring |
+| `ms-autenticacion-dev-authorizer` | `AuthorizerHandler` | fuera de la VPC | 512 MB | solo `JWT_SECRET` |
+
+Requisitos, ya creados por el repositorio `infraestructura`:
+
+- el stack `rutalimpia-infra` (de sus outputs salen la red y el endpoint de RDS);
+- los parámetros SSM `/rutalimpia/db-password` y `/rutalimpia/jwt-secret`;
+- credenciales de AWS vigentes y Node.js 18 o superior. Se usa el rol `LabRole`.
+
+```
+cd autenticacion && mvn package && cd ..
+npx serverless@3.38.0 deploy --stage dev
+```
+
+- La función `api` **no tiene eventos HTTP**: el API Gateway se crea en la Fase 4. Espera eventos en formato 1.0 (`AwsProxyRequest`), así que la integración debe usar ese formato de payload.
+- El authorizer responde en formato simple (`isAuthorized` y `context.usuarioId`, `context.rol`) y lee la cabecera `authorization` de un evento 2.0.
+- El stack `ms-autenticacion-dev` publica `ApiFunctionArn` y `AuthorizerFunctionArn`.
+- **Limitación aceptada en el laboratorio:** la contraseña de la base y la clave JWT quedan como variables de entorno de la función (cifradas en reposo, pero visibles en la consola) y en la plantilla de CloudFormation. La carpeta `.serverless/` que genera el despliegue también las contiene: no la compartas.
+- Con 2 conexiones por instancia (`SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE`), la Lambda comparte con el Swarm las 61 de `db.t3.micro`.
+
+El workflow `.github/workflows/deploy.yml` quedó desactualizado (espera el jar y las variables `RDS_*`); se rehará en la etapa de CI/CD. Solo se ejecuta a mano.
 
 ## Docker
 
 Requiere Docker en ejecución, con BuildKit (activo por defecto desde Docker 23). Los comandos usan la red `rutalimpia-net` y el contenedor `mysql-rl`, compartidos con los demás microservicios. En el contenedor la aplicación corre como una app Spring Boot normal (`AutenticacionApplication`).
 
-**En AWS no se usa esta imagen:** la función Lambda se configura con las variables de `serverless.yml` (`SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, `JWT_SECRET`, etc.), que tienen prioridad sobre `application.properties`.
+**En AWS hay dos usos:** el Swarm ejecuta esta imagen, y el registro y login detrás del API Gateway los atiende la función Lambda, configurada con las variables de `serverless.yml` (`SPRING_DATASOURCE_URL`, `JWT_SECRET`, etc.), que tienen prioridad sobre `application.properties`. Ambos comparten la base y la clave JWT, así que un token de uno es válido para el otro.
 
 Preparar la red y MySQL (una sola vez; omitir si ya existen):
 

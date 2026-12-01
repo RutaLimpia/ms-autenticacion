@@ -22,6 +22,10 @@ functions:
   api:
     handler: com.rutalimpia.autenticacion.StreamLambdaHandler::handleRequest
     memorySize: 3008
+    # Como máximo 5 ejecuciones a la vez. Sin este tope, una ráfaga de logins levanta decenas de
+    # entornos y agota las 61 conexiones de RDS, que también usa el Swarm (35). El throttling de
+    # API Gateway es aproximado y no basta. Lo que exceda el tope recibe 503
+    reservedConcurrency: 5
     # Dentro de la VPC para llegar a RDS, que es privado
     vpc:
       securityGroupIds:
@@ -38,8 +42,9 @@ functions:
       # Los secretos se leen de Parameter Store al desplegar y quedan como variables de la función
       SPRING_DATASOURCE_PASSWORD: ${ssm:/rutalimpia/db-password}
       JWT_SECRET: ${ssm:/rutalimpia/jwt-secret}
-      # Cada instancia de la Lambda abre pocas conexiones: db.t3.micro admite 61 y las comparte con el Swarm
-      SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: "2"
+      # Una conexión por entorno: cada uno atiende una sola petición a la vez, así que una segunda
+      # nunca se usaría. Con reservedConcurrency, la Lambda ocupa como mucho 5 de las 61 de db.t3.micro
+      SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: "1"
       SPRING_JPA_PROPERTIES_HIBERNATE_DIALECT: "org.hibernate.dialect.MySQLDialect"
       SPRING_JPA_HIBERNATE_DDL_AUTO: "update"
       LOGGING_FILE_NAME: "/tmp/backend.log"

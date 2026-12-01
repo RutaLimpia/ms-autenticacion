@@ -24,8 +24,62 @@ class AuthorizerHandlerTest {
         return jwt.generarToken(u);
     }
 
+    // Evento 2.0 de una ruta de conductor, salvo que se indique otra.
     private Map<String, Object> evento(String authorization) {
-        return Map.of("headers", Map.of("authorization", authorization));
+        return evento("GET /v1/rutas/hojas/{hojaRutaId}/paradas", authorization);
+    }
+
+    private Map<String, Object> evento(String routeKey, String authorization) {
+        return Map.of("routeKey", routeKey, "headers", Map.of("authorization", authorization));
+    }
+
+    private Object decision(String routeKey, String rol) {
+        return new AuthorizerHandler(SECRET)
+                .handleRequest(evento(routeKey, "Bearer " + tokenPara(SECRET, 3L, rol)), null)
+                .get("isAuthorized");
+    }
+
+    @Test
+    void vecinoPuedeUsarSolicitudes() {
+        assertThat(decision("POST /v1/solicitudes", "VECINO")).isEqualTo(true);
+        assertThat(decision("GET /v1/solicitudes", "VECINO")).isEqualTo(true);
+        assertThat(decision("GET /v1/solicitudes/{id}", "VECINO")).isEqualTo(true);
+    }
+
+    @Test
+    void conductorNoPuedeUsarSolicitudes() {
+        assertThat(decision("POST /v1/solicitudes", "CONDUCTOR")).isEqualTo(false);
+        assertThat(decision("GET /v1/solicitudes/{id}", "CONDUCTOR")).isEqualTo(false);
+    }
+
+    @Test
+    void conductorPuedeUsarRutas() {
+        assertThat(decision("GET /v1/rutas/conductor/{conductorId}/hojas", "CONDUCTOR")).isEqualTo(true);
+        assertThat(decision("PUT /v1/rutas/paradas/{id}/resultado", "CONDUCTOR")).isEqualTo(true);
+    }
+
+    @Test
+    void vecinoNoPuedeUsarRutas() {
+        assertThat(decision("GET /v1/rutas/conductor/{conductorId}/hojas", "VECINO")).isEqualTo(false);
+        assertThat(decision("PUT /v1/rutas/paradas/{id}/resultado", "VECINO")).isEqualTo(false);
+    }
+
+    @Test
+    void cualquierOtraRutaSeDeniegaAAmbosRoles() {
+        for (String ruta : new String[] {"GET /v1/flota/camiones", "GET /v1/solicitudesX", "GET /v1/rutasX",
+                "GET /v1", "$default", "ANY /{proxy+}", ""}) {
+            assertThat(decision(ruta, "VECINO")).as(ruta).isEqualTo(false);
+            assertThat(decision(ruta, "CONDUCTOR")).as(ruta).isEqualTo(false);
+        }
+    }
+
+    @Test
+    void sinRouteKeySeDeniega() {
+        AuthorizerHandler h = new AuthorizerHandler(SECRET);
+        Map<String, Object> evento = Map.of("headers",
+                Map.of("authorization", "Bearer " + tokenPara(SECRET, 3L, "VECINO")));
+
+        assertThat(h.handleRequest(evento, null).get("isAuthorized")).isEqualTo(false);
     }
 
     @Test

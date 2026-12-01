@@ -8,7 +8,19 @@ Gestiona usuarios y emite JWT. Módulo Maven: `autenticacion/`. Base de datos: `
 |---|---|---|---|
 | POST | `/v1/auth/registro` | Público | Crea un usuario con rol `VECINO`. El cliente no puede elegir el rol. Contraseña guardada con BCrypt. |
 | POST | `/v1/auth/login` | Público | Devuelve `{token, rol, nombre, id}`. |
-| — | Lambda authorizer | API Gateway | Valida el JWT (`Authorization: Bearer ...`) y pasa `uid` y `rol` al resto de servicios. |
+| — | Lambda authorizer | API Gateway | Valida el JWT (`Authorization: Bearer ...`), comprueba el rol según la ruta y pasa `uid` y `rol` al resto de servicios. |
+
+### Autorización por rol
+
+El authorizer lee la ruta pedida (`routeKey` del evento 2.0, por ejemplo `POST /v1/solicitudes`):
+
+| Rutas | Rol permitido |
+|---|---|
+| `/v1/solicitudes` y `/v1/solicitudes/...` | `VECINO` |
+| `/v1/rutas` y `/v1/rutas/...` | `CONDUCTOR` |
+| Cualquier otra ruta protegida | ninguno (se deniega) |
+
+Responde `isAuthorized: false` si el token no es válido o el rol no corresponde, y API Gateway contesta **403** (sin cabecera `Authorization` contesta 401 sin invocar la función). Una ruta protegida nueva debe agregarse en `AuthorizerHandler`, o quedará denegada. Como la decisión depende de la ruta, el **caché del authorizer debe estar en 0 s**: con caché, la respuesta dada para una ruta se aplicaría a otra.
 
 Los conductores no se crean por API: se insertan en la BD con `rol = 'CONDUCTOR'` hasta que exista un endpoint de administración protegido.
 
@@ -64,11 +76,25 @@ cd autenticacion && mvn package && cd ..
 npx serverless@3.38.0 deploy --stage dev
 ```
 
-- La función `api` **no tiene eventos HTTP**: el API Gateway se crea en la Fase 4. Espera eventos en formato 1.0 (`AwsProxyRequest`), así que la integración debe usar ese formato de payload.
-- El authorizer responde en formato simple (`isAuthorized` y `context.usuarioId`, `context.rol`) y lee la cabecera `authorization` de un evento 2.0.
+- La función `api` **no tiene eventos HTTP** en `serverless.yml`: el API Gateway lo crea el repositorio `infraestructura` (`aws/api.yml`). Espera eventos en formato 1.0 (`AwsProxyRequest`), y la integración usa ese formato de payload.
+- El authorizer responde en formato simple (`isAuthorized` y `context.usuarioId`, `context.rol`) y lee `routeKey` y la cabecera `authorization` de un evento 2.0.
 - El stack `ms-autenticacion-dev` publica `ApiFunctionArn` y `AuthorizerFunctionArn`.
 - **Limitación aceptada en el laboratorio:** la contraseña de la base y la clave JWT quedan como variables de entorno de la función (cifradas en reposo, pero visibles en la consola) y en la plantilla de CloudFormation. La carpeta `.serverless/` que genera el despliegue también las contiene: no la compartas.
-- Con 2 conexiones por instancia (`SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE`), la Lambda comparte con el Swarm las 61 de `db.t3.micro`.
+
+### Concurrencia y conexiones a la base
+
+| Ajuste | Valor | Motivo |
+|---|---|---|
+| `reservedConcurrency` (función `api`) | 5 | Tope de ejecuciones simultáneas |
+| `SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE` | 1 | Cada entorno de Lambda atiende una petición a la vez: una segunda conexión nunca se usa |
+
+La Lambda ocupa **como máximo 5** de las 61 conexiones de `db.t3.micro`; el Swarm usa 35.
+
+**Hallazgo que lo motivó.** Con 2 conexiones por entorno y sin tope, 30 logins simultáneos levantaron 29 entornos: 16 respondieron 200, **13 respondieron 500** (`Too many connections`) y solo 1 respondió 429. RDS llegó a 59 conexiones y siguió así unos minutos, porque los entornos inactivos las conservan. El throttling de API Gateway (5 rps, ráfaga 10) es aproximado y no protege por sí solo la base, que comparten los demás microservicios.
+
+**Después del cambio**, la misma prueba dio 5 respuestas 200 y 25 respuestas **503**, sin errores de la función ni de la base; la Lambda no pasó de 5 conexiones (40 en total con el Swarm).
+
+**Costo de la decisión:** como máximo 5 registros o logins a la vez. Con la función caliente cada uno tarda cerca de 0,1 s, pero en una ráfaga en frío (unos 6 s de arranque) lo que exceda el tope recibe 503 y el cliente debe reintentar. Para admitir más carga habría que subir el tope junto con la capacidad de RDS, o usar RDS Proxy.
 
 El workflow `.github/workflows/deploy.yml` quedó desactualizado (espera el jar y las variables `RDS_*`); se rehará en la etapa de CI/CD. Solo se ejecuta a mano.
 

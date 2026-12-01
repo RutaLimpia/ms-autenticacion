@@ -1,5 +1,7 @@
 # RutaLimpia - Servicio de Autenticación
 
+[![CI/CD](https://github.com/RutaLimpia/ms-autenticacion/actions/workflows/ci-cd.yml/badge.svg)](https://github.com/RutaLimpia/ms-autenticacion/actions/workflows/ci-cd.yml)
+
 Gestiona usuarios y emite JWT. Módulo Maven: `autenticacion/`. Base de datos: `db_autenticacion` (MySQL).
 
 ## Endpoints
@@ -96,7 +98,7 @@ La Lambda ocupa **como máximo 5** de las 61 conexiones de `db.t3.micro`; el Swa
 
 **Costo de la decisión:** como máximo 5 registros o logins a la vez. Con la función caliente cada uno tarda cerca de 0,1 s, pero en una ráfaga en frío (unos 6 s de arranque) lo que exceda el tope recibe 503 y el cliente debe reintentar. Para admitir más carga habría que subir el tope junto con la capacidad de RDS, o usar RDS Proxy.
 
-El workflow `.github/workflows/deploy.yml` quedó desactualizado (espera el jar y las variables `RDS_*`); se rehará en la etapa de CI/CD. Solo se ejecuta a mano.
+El despliegue lo automatiza el pipeline `.github/workflows/ci-cd.yml` (ver [CI/CD](#cicd)), que reemplaza al antiguo `deploy.yml`.
 
 ## Docker
 
@@ -194,3 +196,40 @@ docker inspect --format "{{index .RepoDigests 0}}" eclipse-temurin:21-jre-alpine
 ```
 
 Para la etapa de build, repetir con `maven:3.9-eclipse-temurin-21`.
+
+Los paquetes de Alpine de la imagen final se actualizan al construir (`RUN apk upgrade --no-cache`): el digest fija la imagen base, no sus paquetes. Se agregó porque el escaneo de ECR marcó `zlib` (CRITICAL) y `openssl` (HIGH) en la imagen base fijada, cuando Alpine ya publicaba las versiones corregidas (`zlib 1.4-r0` y `openssl 3.5.10-r0`, que son las que trae la imagen). A cambio, dos construcciones del mismo código pueden diferir si Alpine publica paquetes nuevos entre una y otra.
+
+## CI/CD
+
+Pipeline: [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml). Se ejecuta con cada push a `main` (salvo que solo cambien archivos `.md`) o a mano desde la pestaña Actions. Este servicio corre en dos lugares con el mismo código, y el pipeline despliega ambos:
+
+```
+ push a main
+     │
+     ▼
+ ┌────────────┐    ┌───────────────┐    ┌─────────────────────┐    ┌─────────────────┐
+ │ test       │───►│ package       │───►│ deploy-lambda       │───►│ smoke           │
+ │ mvn verify │    │ zip Lambda    │    │ serverless deploy   │    │ POST /v1/auth/  │
+ │            │    │ y jar         │    │ --stage dev         │    │ login → 401     │
+ └─────┬──────┘    └───────────────┘    └─────────────────────┘    └─────────────────┘
+       │
+       │          ┌───────────────┐    ┌─────────────────────────────────┐
+       └─────────►│ build-push    │───►│ deploy-swarm                    │
+                  │ imagen → ECR  │    │ swarm-actualizar-servicio.sh    │
+                  │ tag = SHA     │    │ lock · health · rollback        │
+                  └───────────────┘    └─────────────────────────────────┘
+```
+
+| Etapa | Qué hace |
+|---|---|
+| `test` | `mvn -B verify` (módulo `autenticacion/`, Java 21). Publica los reportes de surefire y un resumen de pruebas. |
+| `package` | `mvn package`; guarda como artefactos el zip de la Lambda y el jar de Spring Boot. |
+| `deploy-lambda` | `npx serverless@3.38.0 deploy --stage dev` con el zip del paso anterior. Serverless lee la contraseña de la base y la clave JWT desde Parameter Store: al pipeline solo le hacen falta las credenciales de AWS. Comprueba que la concurrencia reservada de la función `api` siga en 5. La carpeta `.serverless/` nunca se sube como artefacto. |
+| `smoke` | Una sola petición: `POST /v1/auth/login` con credenciales inválidas debe responder **401**. Recorre API Gateway → Lambda → RDS sin usar secretos. |
+| `build-push` | Construye la imagen para el Swarm y la sube a ECR (`rutalimpia/autenticacion`) con el **SHA completo del commit** y `latest`. Espera el escaneo de ECR y resume los hallazgos. |
+| `deploy-swarm` | Ejecuta `swarm-actualizar-servicio.sh autenticacion <sha>` (repositorio [`infraestructura`](https://github.com/RutaLimpia/infraestructura)): lock, `docker service update`, espera, `/actuator/health` y registro del tag en `/rutalimpia/tag/autenticacion`. |
+
+- **Credenciales de AWS:** los secrets `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` y `AWS_SESSION_TOKEN` son de la organización y **cambian en cada sesión del Learner Lab**. Al iniciar el lab, desde `infraestructura`: `bash aws/actualizar-credenciales-github.sh`. Sin el lab encendido y los secrets al día, el pipeline falla.
+- **Trazabilidad:** la imagen lleva el SHA del commit como tag y como etiqueta OCI; lo que corre en el Swarm queda en `/rutalimpia/tag/autenticacion`; la Lambda, en el resumen de la ejecución (estado, última modificación y `CodeSha256`).
+- **Escaneo de ECR:** los hallazgos CRITICAL se muestran como advertencia visible, pero **no bloquean** el pipeline.
+- **Si la actualización del Swarm falla:** Swarm revierte solo, el job termina en error y el parámetro conserva la versión anterior.
